@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>2D Ball Collision Simulation</title>
+<style>
+  body { margin:0; background:#111; color:white; font-family:Arial, sans-serif; }
+  #controls { padding:10px; background:#222; position:fixed; top:0; left:0; right:0; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  label { display:flex; align-items:center; gap:6px; font-size:14px; }
+  canvas { display:block; margin-top:90px; background:#333; }
+  #momentumPanel { position:fixed; top:110px; right:20px; width:240px; background:#222; padding:14px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.4); font-size:14px; }
+  #momentumPanel h3 { margin:0 0 12px; font-size:16px; font-weight:600; text-align:center; }
+  #momentumPanel .momentum-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px 16px; }
+  #momentumPanel .momentum-cell { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  #momentumPanel .momentum-label { font-size:12px; color:#bbb; text-transform:uppercase; letter-spacing:0.05em; text-align:center; }
+  #momentumPanel .momentum-bar { position:relative; width:34px; height:140px; background:#2c2c2c; border-radius:14px; box-shadow:inset 0 0 6px rgba(0,0,0,0.55); overflow:hidden; }
+  #momentumPanel .momentum-bar::after { content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:rgba(255,255,255,0.25); }
+  #momentumPanel .momentum-indicator { position:absolute; left:6px; right:6px; height:10px; border-radius:5px; background:#00bcd4; box-shadow:0 0 6px rgba(0,188,212,0.6); transition:top 0.12s linear; }
+  #momentumPanel .momentum-indicator.ball2 { background:#ff9800; box-shadow:0 0 6px rgba(255,152,0,0.6); }
+  #momentumPanel .momentum-value { font-size:14px; font-variant-numeric:tabular-nums; }
+  #momentumPanel .scale-label { margin-top:12px; text-align:center; font-size:11px; color:#888; }
+  #pauseOverlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.4); color:white; font-size:18px; font-family:inherit; visibility:hidden; opacity:0; transition:opacity 0.15s ease; pointer-events:none; }
+  #pauseOverlay.active { visibility:visible; opacity:1; pointer-events:auto; }
+  #pauseOverlay .overlay-box { background:#1f1f1f; border:1px solid rgba(255,255,255,0.2); padding:20px 28px; border-radius:10px; text-align:center; box-shadow:0 10px 20px rgba(0,0,0,0.45); }
+  #pauseOverlay button { margin-top:14px; padding:8px 18px; border-radius:6px; border:none; font-size:15px; background:#00bcd4; color:#0a0a0a; cursor:pointer; font-weight:600; }
+  #pauseOverlay button:hover { background:#26c6da; }
+</style>
+</head>
+<body>
+<div id="controls">
+  <label>Angle (deg): <input type="range" id="angleSlider" min="0" max="180" value="60"> <span id="angleVal">60</span></label>
+  <label>Velocity: <input type="range" id="velSlider" min="50" max="300" value="150"> <span id="velVal">150</span></label>
+  <label>Restitution: <input type="range" id="restSlider" min="0" max="1" step="0.05" value="1"> <span id="restVal">1.00</span></label>
+  <button onclick="reset()">Reset</button>
+  <label><input type="checkbox" id="pauseToggle" checked> Pause on collision</label>
+</div>
+<div id="momentumPanel">
+  <h3>Momentum</h3>
+  <div class="momentum-grid">
+    <div class="momentum-cell">
+      <span class="momentum-label">Ball 1 Px</span>
+      <div class="momentum-bar">
+        <div id="p1xIndicator" class="momentum-indicator"></div>
+      </div>
+      <span id="p1xVal" class="momentum-value">0.00</span>
+    </div>
+    <div class="momentum-cell">
+      <span class="momentum-label">Ball 1 Py</span>
+      <div class="momentum-bar">
+        <div id="p1yIndicator" class="momentum-indicator"></div>
+      </div>
+      <span id="p1yVal" class="momentum-value">0.00</span>
+    </div>
+    <div class="momentum-cell">
+      <span class="momentum-label">Ball 2 Px</span>
+      <div class="momentum-bar">
+        <div id="p2xIndicator" class="momentum-indicator ball2"></div>
+      </div>
+      <span id="p2xVal" class="momentum-value">0.00</span>
+    </div>
+    <div class="momentum-cell">
+      <span class="momentum-label">Ball 2 Py</span>
+      <div class="momentum-bar">
+        <div id="p2yIndicator" class="momentum-indicator ball2"></div>
+      </div>
+      <span id="p2yVal" class="momentum-value">0.00</span>
+    </div>
+  </div>
+  <div class="scale-label">Scale +/-300 kg*m/s</div>
+</div>
+<canvas id="simCanvas" width="800" height="400"></canvas>
+<div id="pauseOverlay">
+  <div class="overlay-box">
+    <div>Collision Paused</div>
+    <button id="continueBtn">Continue</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+
+const angleSlider = document.getElementById('angleSlider');
+const velSlider = document.getElementById('velSlider');
+const restSlider = document.getElementById('restSlider');
+const angleVal = document.getElementById('angleVal');
+const velVal = document.getElementById('velVal');
+const restVal = document.getElementById('restVal');
+let restitution = parseFloat(restSlider.value);
+
+const pauseOverlay = document.getElementById('pauseOverlay');
+const continueBtn = document.getElementById('continueBtn');
+const pauseToggle = document.getElementById('pauseToggle');
+
+const momentumEls = {
+  p1x: { value: document.getElementById('p1xVal'), indicator: document.getElementById('p1xIndicator') },
+  p1y: { value: document.getElementById('p1yVal'), indicator: document.getElementById('p1yIndicator') },
+  p2x: { value: document.getElementById('p2xVal'), indicator: document.getElementById('p2xIndicator') },
+  p2y: { value: document.getElementById('p2yVal'), indicator: document.getElementById('p2yIndicator') },
+};
+
+const momentumScale = 300;
+let pauseEnabled = pauseToggle.checked;
+
+angleSlider.oninput = () => { angleVal.textContent = angleSlider.value; reset(); };
+velSlider.oninput = () => { velVal.textContent = velSlider.value; reset(); };
+restSlider.oninput = () => {
+  restitution = parseFloat(restSlider.value);
+  restVal.textContent = restitution.toFixed(2);
+};
+pauseToggle.addEventListener('change', () => {
+  pauseEnabled = pauseToggle.checked;
+  if (!pauseEnabled && pauseActive) {
+    pauseActive = false;
+    pauseOverlay.classList.remove('active');
+    collisionLineTimer = 0.25;
+    lastTime = null;
+  }
+});
+continueBtn.addEventListener('click', () => {
+  pauseActive = false;
+  pauseOverlay.classList.remove('active');
+  collisionLineTimer = 0.25;
+  lastTime = null;
+});
+
+restVal.textContent = restitution.toFixed(2);
+
+class Ball {
+  constructor(x, y, r, color, vx, vy, mass = 1) {
+    this.x = x;
+    this.y = y;
+    this.r = r;
+    this.color = color;
+    this.vx = vx;
+    this.vy = vy;
+    this.mass = mass;
+  }
+
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, 2 * Math.PI);
+    ctx.fillStyle = this.color;
+    ctx.fill();
+  }
+
+  update(dt) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+  }
+}
+
+let ball1, ball2;
+let lastTime = null;
+let collisionLine = null;
+let collisionLineTimer = 0;
+let pauseActive = false;
+
+function reset() {
+  const angle = parseFloat(angleSlider.value) * Math.PI / 180;
+  const v = parseFloat(velSlider.value);
+
+  const meetX = canvas.width / 2;
+  const meetY = canvas.height / 2;
+
+  const ball1Speed = 100;
+  ball1 = new Ball(meetX - 150, meetY, 15, '#00ffff', ball1Speed, 0, 1);
+
+  const timeToImpact = (meetX - ball1.x) / ball1.vx;
+  const offset = v * timeToImpact;
+
+  ball2 = new Ball(
+    meetX + offset * Math.cos(angle),
+    meetY - offset * Math.sin(angle),
+    15,
+    '#ff9800',
+    -v * Math.cos(angle),
+    v * Math.sin(angle),
+    1
+  );
+
+  collisionLine = null;
+  collisionLineTimer = 0;
+  pauseActive = false;
+  pauseEnabled = pauseToggle.checked;
+  pauseOverlay.classList.remove('active');
+  lastTime = null;
+  updateMomentumDisplay();
+}
+
+function detectAndResolveCollision(b1, b2) {
+  const dx = b2.x - b1.x;
+  const dy = b2.y - b1.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = b1.r + b2.r;
+
+  if (dist >= minDist) {
+    return;
+  }
+
+  const nx = dist === 0 ? 1 : dx / dist;
+  const ny = dist === 0 ? 0 : dy / dist;
+  const overlap = minDist - dist;
+  const separation = overlap / 2;
+
+  b1.x -= nx * separation;
+  b1.y -= ny * separation;
+  b2.x += nx * separation;
+  b2.y += ny * separation;
+
+  const relVx = b2.vx - b1.vx;
+  const relVy = b2.vy - b1.vy;
+  const relVelAlongNormal = relVx * nx + relVy * ny;
+
+  if (relVelAlongNormal >= 0) {
+    return;
+  }
+
+  const impulse = -(1 + restitution) * relVelAlongNormal / (1 / b1.mass + 1 / b2.mass);
+  const impulseX = impulse * nx;
+  const impulseY = impulse * ny;
+
+  b1.vx -= impulseX / b1.mass;
+  b1.vy -= impulseY / b1.mass;
+  b2.vx += impulseX / b2.mass;
+  b2.vy += impulseY / b2.mass;
+
+  collisionLine = { x1: b1.x, y1: b1.y, x2: b2.x, y2: b2.y };
+
+  if (pauseEnabled) {
+    pauseActive = true;
+    pauseOverlay.classList.add('active');
+    continueBtn.focus();
+  } else {
+    pauseActive = false;
+    collisionLineTimer = 0.3;
+  }
+}
+
+function updateMomentumDisplay() {
+  if (!ball1 || !ball2) {
+    return;
+  }
+
+  setMomentumIndicator('p1x', ball1.mass * ball1.vx);
+  setMomentumIndicator('p1y', ball1.mass * ball1.vy);
+  setMomentumIndicator('p2x', ball2.mass * ball2.vx);
+  setMomentumIndicator('p2y', ball2.mass * ball2.vy);
+}
+
+function setMomentumIndicator(key, value) {
+  const entry = momentumEls[key];
+  if (!entry) {
+    return;
+  }
+
+  entry.value.textContent = value.toFixed(2);
+  const normalized = Math.max(-1, Math.min(1, value / momentumScale));
+  const offset = 50 - normalized * 50;
+  entry.indicator.style.top = `${Math.max(2, Math.min(98, offset))}%`;
+}
+
+function drawCollisionLine(line) {
+  ctx.save();
+  ctx.setLineDash([8, 8]);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 4;
+  const dx = line.x2 - line.x1;
+  const dy = line.y2 - line.y1;
+  const length = Math.hypot(dx, dy) || 1;
+  const ex = dx / length;
+  const ey = dy / length;
+  const extension = 120;
+  ctx.beginPath();
+  ctx.moveTo(line.x1 - ex * extension, line.y1 - ey * extension);
+  ctx.lineTo(line.x2 + ex * extension, line.y2 + ey * extension);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function loop(timestamp) {
+  const dt = lastTime === null ? 0 : (timestamp - lastTime) / 1000;
+  lastTime = timestamp;
+
+  const physicsDt = pauseActive ? 0 : dt;
+
+  if (pauseActive) {
+    pauseOverlay.classList.add('active');
+  } else {
+    pauseOverlay.classList.remove('active');
+    if (collisionLine) {
+      collisionLineTimer = Math.max(0, collisionLineTimer - dt);
+      if (collisionLineTimer <= 0) {
+        collisionLine = null;
+      }
+    }
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (physicsDt > 0) {
+    ball1.update(physicsDt);
+    ball2.update(physicsDt);
+    detectAndResolveCollision(ball1, ball2);
+  }
+
+  updateMomentumDisplay();
+
+  ball1.draw();
+  ball2.draw();
+
+  if (collisionLine) {
+    drawCollisionLine(collisionLine);
+  }
+
+  requestAnimationFrame(loop);
+}
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
