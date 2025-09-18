@@ -11,13 +11,16 @@
   #momentumPanel { position:fixed; top:110px; right:20px; width:240px; background:#222; padding:14px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.4); font-size:14px; }
   #momentumPanel h3 { margin:0 0 12px; font-size:16px; font-weight:600; text-align:center; }
   #momentumPanel .momentum-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px 16px; }
-  #momentumPanel .momentum-cell { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  #momentumPanel .momentum-cell { display:flex; flex-direction:column; align-items:center; gap:6px; padding-right:60px; position:relative; }
   #momentumPanel .momentum-label { font-size:12px; color:#bbb; text-transform:uppercase; letter-spacing:0.05em; text-align:center; }
-  #momentumPanel .momentum-bar { position:relative; width:34px; height:140px; background:#2c2c2c; border-radius:14px; box-shadow:inset 0 0 6px rgba(0,0,0,0.55); overflow:hidden; }
+  #momentumPanel .momentum-bar { position:relative; width:34px; height:140px; background:#2c2c2c; border-radius:14px; box-shadow:inset 0 0 6px rgba(0,0,0,0.55); overflow:visible; }
   #momentumPanel .momentum-bar::after { content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:rgba(255,255,255,0.25); }
-  #momentumPanel .momentum-indicator { position:absolute; left:6px; right:6px; height:10px; border-radius:5px; background:#00bcd4; box-shadow:0 0 6px rgba(0,188,212,0.6); transition:top 0.12s linear; }
+  #momentumPanel .momentum-indicator { position:absolute; left:6px; right:6px; height:10px; border-radius:5px; background:#00bcd4; box-shadow:0 0 6px rgba(0,188,212,0.6); transition:top 0.12s linear; z-index:2; }
   #momentumPanel .momentum-indicator.ball2 { background:#ff9800; box-shadow:0 0 6px rgba(255,152,0,0.6); }
   #momentumPanel .momentum-value { font-size:14px; font-variant-numeric:tabular-nums; }
+  #momentumPanel .momentum-shadow { position:absolute; left:100%; margin-left:10px; font-size:11px; font-variant-numeric:tabular-nums; color:rgba(255,255,255,0.7); text-transform:uppercase; letter-spacing:0.04em; white-space:nowrap; transform:translateY(-50%); pointer-events:none; top:50%; }
+  #momentumPanel .momentum-indicator.shadow { background:rgba(255,255,255,0.4); box-shadow:none; z-index:1; }
+  #momentumPanel .momentum-indicator.shadow.ball2 { background:rgba(255,255,255,0.3); }
   #momentumPanel .scale-label { margin-top:12px; text-align:center; font-size:11px; color:#888; }
   #pauseOverlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.4); color:white; font-size:18px; font-family:inherit; visibility:hidden; opacity:0; transition:opacity 0.15s ease; pointer-events:none; }
   #pauseOverlay.active { visibility:visible; opacity:1; pointer-events:auto; }
@@ -33,6 +36,7 @@
   <label>Restitution: <input type="range" id="restSlider" min="0" max="1" step="0.05" value="1"> <span id="restVal">1.00</span></label>
   <button onclick="reset()">Reset</button>
   <label><input type="checkbox" id="pauseToggle" checked> Pause on collision</label>
+  <label><input type="checkbox" id="explosionToggle"> Explode on collision</label>
 </div>
 <div id="momentumPanel">
   <h3>Momentum</h3>
@@ -40,34 +44,43 @@
     <div class="momentum-cell">
       <span class="momentum-label">Ball 1 Px</span>
       <div class="momentum-bar">
+        <div id="p1xShadowIndicator" class="momentum-indicator shadow"></div>
         <div id="p1xIndicator" class="momentum-indicator"></div>
+        <span id="p1xGhost" class="momentum-shadow">Init 0.00</span>
       </div>
       <span id="p1xVal" class="momentum-value">0.00</span>
     </div>
     <div class="momentum-cell">
       <span class="momentum-label">Ball 1 Py</span>
       <div class="momentum-bar">
+        <div id="p1yShadowIndicator" class="momentum-indicator shadow"></div>
         <div id="p1yIndicator" class="momentum-indicator"></div>
+        <span id="p1yGhost" class="momentum-shadow">Init 0.00</span>
       </div>
       <span id="p1yVal" class="momentum-value">0.00</span>
     </div>
     <div class="momentum-cell">
       <span class="momentum-label">Ball 2 Px</span>
       <div class="momentum-bar">
+        <div id="p2xShadowIndicator" class="momentum-indicator shadow ball2"></div>
         <div id="p2xIndicator" class="momentum-indicator ball2"></div>
+        <span id="p2xGhost" class="momentum-shadow">Init 0.00</span>
       </div>
       <span id="p2xVal" class="momentum-value">0.00</span>
     </div>
     <div class="momentum-cell">
       <span class="momentum-label">Ball 2 Py</span>
       <div class="momentum-bar">
+        <div id="p2yShadowIndicator" class="momentum-indicator shadow ball2"></div>
         <div id="p2yIndicator" class="momentum-indicator ball2"></div>
+        <span id="p2yGhost" class="momentum-shadow">Init 0.00</span>
       </div>
       <span id="p2yVal" class="momentum-value">0.00</span>
     </div>
   </div>
   <div class="scale-label">Scale +/-300 kg*m/s</div>
 </div>
+
 <canvas id="simCanvas" width="800" height="400"></canvas>
 <div id="pauseOverlay">
   <div class="overlay-box">
@@ -91,16 +104,38 @@ let restitution = parseFloat(restSlider.value);
 const pauseOverlay = document.getElementById('pauseOverlay');
 const continueBtn = document.getElementById('continueBtn');
 const pauseToggle = document.getElementById('pauseToggle');
+const explosionToggle = document.getElementById('explosionToggle');
 
 const momentumEls = {
-  p1x: { value: document.getElementById('p1xVal'), indicator: document.getElementById('p1xIndicator') },
-  p1y: { value: document.getElementById('p1yVal'), indicator: document.getElementById('p1yIndicator') },
-  p2x: { value: document.getElementById('p2xVal'), indicator: document.getElementById('p2xIndicator') },
-  p2y: { value: document.getElementById('p2yVal'), indicator: document.getElementById('p2yIndicator') },
+  p1x: {
+    value: document.getElementById('p1xVal'),
+    indicator: document.getElementById('p1xIndicator'),
+    ghostIndicator: document.getElementById('p1xShadowIndicator'),
+    ghostLabel: document.getElementById('p1xGhost'),
+  },
+  p1y: {
+    value: document.getElementById('p1yVal'),
+    indicator: document.getElementById('p1yIndicator'),
+    ghostIndicator: document.getElementById('p1yShadowIndicator'),
+    ghostLabel: document.getElementById('p1yGhost'),
+  },
+  p2x: {
+    value: document.getElementById('p2xVal'),
+    indicator: document.getElementById('p2xIndicator'),
+    ghostIndicator: document.getElementById('p2xShadowIndicator'),
+    ghostLabel: document.getElementById('p2xGhost'),
+  },
+  p2y: {
+    value: document.getElementById('p2yVal'),
+    indicator: document.getElementById('p2yIndicator'),
+    ghostIndicator: document.getElementById('p2yShadowIndicator'),
+    ghostLabel: document.getElementById('p2yGhost'),
+  },
 };
 
 const momentumScale = 300;
 let pauseEnabled = pauseToggle.checked;
+let explosionEnabled = explosionToggle.checked;
 
 angleSlider.oninput = () => { angleVal.textContent = angleSlider.value; reset(); };
 velSlider.oninput = () => { velVal.textContent = velSlider.value; reset(); };
@@ -117,11 +152,19 @@ pauseToggle.addEventListener('change', () => {
     lastTime = null;
   }
 });
+explosionToggle.addEventListener('change', () => {
+  explosionEnabled = explosionToggle.checked;
+  if (!explosionEnabled) {
+    explosionEffect = null;
+  }
+  updateMomentumDisplay();
+});
 continueBtn.addEventListener('click', () => {
   pauseActive = false;
   pauseOverlay.classList.remove('active');
   collisionLineTimer = 0.25;
   lastTime = null;
+  updateMomentumDisplay();
 });
 
 restVal.textContent = restitution.toFixed(2);
@@ -150,10 +193,65 @@ class Ball {
   }
 }
 
+class Fragment {
+  constructor(x, y, points, vx, vy, angularVelocity, color, life = 1.5, mass = 1, owner = 'fragment') {
+    this.x = x;
+    this.y = y;
+    this.points = points;
+    this.vx = vx;
+    this.vy = vy;
+    this.angularVelocity = angularVelocity;
+    this.rotation = 0;
+    this.color = color;
+    this.life = life;
+    this.elapsed = 0;
+    this.mass = mass;
+    this.owner = owner;
+  }
+
+  update(dt) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.rotation += this.angularVelocity * dt;
+    this.elapsed += dt;
+  }
+
+  get alpha() {
+    return Math.max(0, 1 - this.elapsed / this.life);
+  }
+
+  draw() {
+    const visibility = this.alpha;
+    if (visibility <= 0) {
+      return;
+    }
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.rotation);
+    ctx.globalAlpha *= visibility;
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.moveTo(this.points[0].x, this.points[0].y);
+    for (let i = 1; i < this.points.length; i++) {
+      ctx.lineTo(this.points[i].x, this.points[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 let ball1, ball2;
 let lastTime = null;
 let collisionLine = null;
 let collisionLineTimer = 0;
+let explosionEffect = null;
+let fragments = [];
+let momentumBaseline = {
+  ball1: { x: 0, y: 0 },
+  ball2: { x: 0, y: 0 },
+};
 let pauseActive = false;
 
 function reset() {
@@ -181,14 +279,23 @@ function reset() {
 
   collisionLine = null;
   collisionLineTimer = 0;
+  explosionEffect = null;
+  fragments = [];
+  momentumBaseline.ball1 = computeMomentumForOwner('ball1');
+  momentumBaseline.ball2 = computeMomentumForOwner('ball2');
   pauseActive = false;
   pauseEnabled = pauseToggle.checked;
+  explosionEnabled = explosionToggle.checked;
   pauseOverlay.classList.remove('active');
   lastTime = null;
   updateMomentumDisplay();
 }
 
 function detectAndResolveCollision(b1, b2) {
+  if (!b1 || !b2) {
+    return;
+  }
+
   const dx = b2.x - b1.x;
   const dy = b2.y - b1.y;
   const dist = Math.hypot(dx, dy);
@@ -227,6 +334,10 @@ function detectAndResolveCollision(b1, b2) {
 
   collisionLine = { x1: b1.x, y1: b1.y, x2: b2.x, y2: b2.y };
 
+  if (explosionEnabled) {
+    triggerExplosion(b1, b2, 'ball1', 'ball2');
+  }
+
   if (pauseEnabled) {
     pauseActive = true;
     pauseOverlay.classList.add('active');
@@ -238,14 +349,61 @@ function detectAndResolveCollision(b1, b2) {
 }
 
 function updateMomentumDisplay() {
-  if (!ball1 || !ball2) {
+  const p1 = computeMomentumForOwner('ball1');
+  const p2 = computeMomentumForOwner('ball2');
+
+  setMomentumIndicator('p1x', p1.x);
+  setMomentumIndicator('p1y', p1.y);
+  setMomentumIndicator('p2x', p2.x);
+  setMomentumIndicator('p2y', p2.y);
+
+  setMomentumShadow('p1x', momentumBaseline.ball1.x);
+  setMomentumShadow('p1y', momentumBaseline.ball1.y);
+  setMomentumShadow('p2x', momentumBaseline.ball2.x);
+  setMomentumShadow('p2y', momentumBaseline.ball2.y);
+}
+
+function setMomentumShadow(key, value) {
+  const entry = momentumEls[key];
+  if (!entry) {
     return;
   }
 
-  setMomentumIndicator('p1x', ball1.mass * ball1.vx);
-  setMomentumIndicator('p1y', ball1.mass * ball1.vy);
-  setMomentumIndicator('p2x', ball2.mass * ball2.vx);
-  setMomentumIndicator('p2y', ball2.mass * ball2.vy);
+  const safeValue = Number.isFinite(value) ? value : 0;
+
+  if (entry.ghostLabel) {
+    entry.ghostLabel.textContent = `Init ${safeValue.toFixed(2)}`;
+  }
+
+  if (entry.ghostIndicator) {
+    const normalized = Math.max(-1, Math.min(1, safeValue / momentumScale));
+    const offset = 50 - normalized * 50;
+    const clampedOffset = Math.max(2, Math.min(98, offset));
+    entry.ghostIndicator.style.top = `${clampedOffset}%`;
+    if (entry.ghostLabel) {
+      entry.ghostLabel.style.top = `${clampedOffset}%`;
+    }
+  }
+}
+
+function computeMomentumForOwner(owner) {
+  let px = 0;
+  let py = 0;
+
+  const ball = owner === 'ball1' ? ball1 : ball2;
+  if (ball) {
+    px += ball.mass * ball.vx;
+    py += ball.mass * ball.vy;
+  }
+
+  for (const fragment of fragments) {
+    if (fragment.owner === owner) {
+      px += fragment.mass * fragment.vx;
+      py += fragment.mass * fragment.vy;
+    }
+  }
+
+  return { x: px, y: py };
 }
 
 function setMomentumIndicator(key, value) {
@@ -254,10 +412,148 @@ function setMomentumIndicator(key, value) {
     return;
   }
 
-  entry.value.textContent = value.toFixed(2);
-  const normalized = Math.max(-1, Math.min(1, value / momentumScale));
+  const safeValue = Number.isFinite(value) ? value : 0;
+  entry.value.textContent = safeValue.toFixed(2);
+  const normalized = Math.max(-1, Math.min(1, safeValue / momentumScale));
   const offset = 50 - normalized * 50;
   entry.indicator.style.top = `${Math.max(2, Math.min(98, offset))}%`;
+}
+
+function lightenColor(hex, factor = 0.3) {
+  if (typeof hex !== 'string' || !hex.startsWith('#') || (hex.length !== 7 && hex.length !== 4)) {
+    return hex;
+  }
+
+  let r, g, b;
+  if (hex.length === 7) {
+    const int = parseInt(hex.slice(1), 16);
+    r = (int >> 16) & 0xff;
+    g = (int >> 8) & 0xff;
+    b = int & 0xff;
+  } else {
+    r = parseInt(hex[1] + hex[1], 16);
+    g = parseInt(hex[2] + hex[2], 16);
+    b = parseInt(hex[3] + hex[3], 16);
+  }
+
+  const lighten = (channel) => Math.min(255, Math.round(channel + (255 - channel) * factor));
+  return `rgba(${lighten(r)}, ${lighten(g)}, ${lighten(b)}, 0.9)`;
+}
+
+function randomBetween(min, max) {
+  return Math.random() * (max - min) + min;
+}
+
+function createFragmentsFromBall(ball, owner) {
+  if (!ball) {
+    return [];
+  }
+
+  const fragmentCount = 12 + Math.floor(Math.random() * 6);
+  const rawAngles = Array.from({ length: fragmentCount }, (_, index) => {
+    const base = (index / fragmentCount) * Math.PI * 2;
+    return base + randomBetween(-Math.PI / fragmentCount, Math.PI / fragmentCount);
+  });
+  rawAngles.sort((a, b) => a - b);
+  rawAngles.push(rawAngles[0] + Math.PI * 2);
+
+  const fragmentsForBall = [];
+  for (let i = 0; i < fragmentCount; i++) {
+    const startAngle = rawAngles[i];
+    const endAngle = rawAngles[i + 1];
+    const midAngle = (startAngle + endAngle) / 2;
+
+    const innerRadius = ball.r * randomBetween(0.15, 0.3);
+    const outerStart = ball.r * randomBetween(0.75, 1.05);
+    const outerMid = ball.r * randomBetween(0.85, 1.15);
+    const outerEnd = ball.r * randomBetween(0.75, 1.05);
+    const jitter = randomBetween(-0.15, 0.15);
+
+    const points = [
+      { x: innerRadius * Math.cos(midAngle + jitter), y: innerRadius * Math.sin(midAngle + jitter) },
+      { x: outerStart * Math.cos(startAngle), y: outerStart * Math.sin(startAngle) },
+      { x: outerMid * Math.cos(midAngle), y: outerMid * Math.sin(midAngle) },
+      { x: outerEnd * Math.cos(endAngle), y: outerEnd * Math.sin(endAngle) },
+    ];
+
+    const direction = { x: Math.cos(midAngle), y: Math.sin(midAngle) };
+    const fragmentSpeed = randomBetween(90, 240);
+    const vx = ball.vx + direction.x * fragmentSpeed + randomBetween(-45, 45);
+    const vy = ball.vy + direction.y * fragmentSpeed + randomBetween(-45, 45);
+    const angularVelocity = randomBetween(-10, 10);
+    const life = randomBetween(1.3, 2);
+    const mass = ball.mass / fragmentCount;
+    const color = lightenColor(ball.color, randomBetween(0.25, 0.45));
+
+    fragmentsForBall.push(
+      new Fragment(ball.x, ball.y, points, vx, vy, angularVelocity, color, life, mass, owner)
+    );
+  }
+
+  return fragmentsForBall;
+}
+
+function triggerExplosion(ballA, ballB, ownerA = 'ball1', ownerB = 'ball2') {
+  const centerX = (ballA.x + ballB.x) / 2;
+  const centerY = (ballA.y + ballB.y) / 2;
+
+  explosionEffect = {
+    x: centerX,
+    y: centerY,
+    radius: 20,
+    maxRadius: 220,
+    alpha: 1
+  };
+
+  fragments.push(...createFragmentsFromBall(ballA, ownerA));
+  fragments.push(...createFragmentsFromBall(ballB, ownerB));
+
+  ball1 = null;
+  ball2 = null;
+  updateMomentumDisplay();
+}
+
+function updateExplosion(dt) {
+  if (!explosionEffect) {
+    return;
+  }
+
+  const expansionRate = 240;
+  explosionEffect.radius += expansionRate * dt;
+
+  const fadeStart = explosionEffect.maxRadius * 0.5;
+  if (explosionEffect.radius > fadeStart) {
+    const progress = (explosionEffect.radius - fadeStart) / (explosionEffect.maxRadius - fadeStart);
+    explosionEffect.alpha = Math.max(0, 1 - progress);
+  }
+
+  if (explosionEffect.radius >= explosionEffect.maxRadius) {
+    explosionEffect = null;
+  }
+}
+
+function drawExplosion(effect) {
+  if (!effect) {
+    return;
+  }
+
+  const innerRadius = effect.radius * 0.35;
+  ctx.save();
+  const gradient = ctx.createRadialGradient(effect.x, effect.y, Math.max(0, innerRadius - 10), effect.x, effect.y, effect.radius);
+  gradient.addColorStop(0, `rgba(255, 240, 180, ${0.85 * effect.alpha})`);
+  gradient.addColorStop(0.4, `rgba(255, 160, 40, ${0.6 * effect.alpha})`);
+  gradient.addColorStop(1, 'rgba(255, 80, 0, 0)');
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(effect.x, effect.y, effect.radius, 0, 2 * Math.PI);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(255, 200, 80, ${0.7 * effect.alpha})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(effect.x, effect.y, innerRadius, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawCollisionLine(line) {
@@ -296,18 +592,45 @@ function loop(timestamp) {
     }
   }
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!pauseActive) {
+    updateExplosion(dt);
+  }
 
   if (physicsDt > 0) {
-    ball1.update(physicsDt);
-    ball2.update(physicsDt);
-    detectAndResolveCollision(ball1, ball2);
+    if (ball1) {
+      ball1.update(physicsDt);
+    }
+    if (ball2) {
+      ball2.update(physicsDt);
+    }
+    if (ball1 && ball2) {
+      detectAndResolveCollision(ball1, ball2);
+    }
+
+    for (const fragment of fragments) {
+      fragment.update(physicsDt);
+    }
+    fragments = fragments.filter((fragment) => fragment.alpha > 0);
   }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   updateMomentumDisplay();
 
-  ball1.draw();
-  ball2.draw();
+  if (ball1) {
+    ball1.draw();
+  }
+  if (ball2) {
+    ball2.draw();
+  }
+
+  for (const fragment of fragments) {
+    fragment.draw();
+  }
+
+  if (explosionEffect) {
+    drawExplosion(explosionEffect);
+  }
 
   if (collisionLine) {
     drawCollisionLine(collisionLine);
